@@ -2163,6 +2163,79 @@ spec:
 apiVersion: serving.kserve.io/v1alpha2
 kind: LLMInferenceServiceConfig
 metadata:
+  annotations:
+    serving.kserve.io/merge-append-fields: router.route.http.spec.rules
+  name: kserve-config-llm-embedding
+  namespace: kserve
+spec:
+  router:
+    route:
+      http:
+        spec:
+          rules:
+          - backendRefs:
+            - group: inference.networking.k8s.io
+              kind: InferencePool
+              name: '{{ ChildName .ObjectMeta.Name `-inference-pool` }}'
+              port: 8000
+              weight: 1
+            filters:
+            - type: URLRewrite
+              urlRewrite:
+                path:
+                  replacePrefixMatch: /v1/embeddings
+                  type: ReplacePrefixMatch
+            matches:
+            - path:
+                type: PathPrefix
+                value: /{{ .ObjectMeta.Namespace }}/{{ .ObjectMeta.Name }}/v1/embeddings
+            name: v1-embeddings-path
+            timeouts:
+              backendRequest: 0s
+              request: 0s
+          - backendRefs:
+            - group: inference.networking.k8s.io
+              kind: InferencePool
+              name: '{{ ChildName .ObjectMeta.Name `-inference-pool` }}'
+              port: 8000
+              weight: 1
+            filters:
+            - type: URLRewrite
+              urlRewrite:
+                path:
+                  replacePrefixMatch: /v1/embeddings
+                  type: ReplacePrefixMatch
+            matches:
+            - path:
+                type: PathPrefix
+                value: /publishers/{{ .ObjectMeta.Namespace }}/models/{{ .Spec.Model.Name
+                  }}/v1/embeddings
+            name: v1-embeddings-publisher-path
+            timeouts:
+              backendRequest: 0s
+              request: 0s
+          - matches:
+            - headers:
+              - name: '{{ .GlobalConfig.ModelBasedRoutingHeaderName }}'
+                type: Exact
+                value: publishers/{{ .ObjectMeta.Namespace }}/models/{{ .Spec.Model.Name
+                  }}
+              path:
+                type: Exact
+                value: /v1/embeddings
+            - headers:
+              - name: '{{ .GlobalConfig.ModelBasedRoutingHeaderName }}'
+                type: Exact
+                value: publishers/{{ .ObjectMeta.Namespace }}/models/{{ .Spec.Model.Name
+                  }}
+              path:
+                type: Exact
+                value: /v1/embeddings/
+            name: v1-model-routing
+---
+apiVersion: serving.kserve.io/v1alpha2
+kind: LLMInferenceServiceConfig
+metadata:
   name: kserve-config-llm-omni-template
   namespace: kserve
 spec:
@@ -4625,6 +4698,27 @@ spec:
 apiVersion: serving.kserve.io/v1alpha2
 kind: LLMInferenceServiceConfig
 metadata:
+  name: kserve-config-llm-scheduler-eppconfig-embedding
+  namespace: kserve
+spec:
+  router:
+    scheduler:
+      config:
+        inline:
+          apiVersion: llm-d.ai/v1
+          kind: EndpointPickerConfig
+          plugins:
+          - type: active-request-scorer
+          - type: max-score-picker
+          schedulingProfiles:
+          - name: default
+            plugins:
+            - pluginRef: active-request-scorer
+            - pluginRef: max-score-picker
+---
+apiVersion: serving.kserve.io/v1alpha2
+kind: LLMInferenceServiceConfig
+metadata:
   name: kserve-config-llm-scheduler-eppconfig-modality
   namespace: kserve
 spec:
@@ -4675,47 +4769,6 @@ spec:
       - /bin/bash
       - -c
       - |-
-        # Spyre architecture-specific setup for ppc64le/s390x
-        if [ -d /opt/ibm/spyre ]; then
-          ARCH="$(arch)"
-          case "${ARCH}" in
-            ppc64le)
-              if [ -f /opt/rh/gcc-toolset-14/enable ]; then
-                . /opt/rh/gcc-toolset-14/enable
-                export PATH
-              fi
-              ;;
-            s390x)
-              export FLEX_DEVICE=VF
-              if [ -f /etc/profile.d/ibm-aiu-setup.sh ]; then
-                source /etc/profile.d/ibm-aiu-setup.sh
-              fi
-              export TORCH_SENDNN_TEMP_CACHE_DIR=/opt/ibm/spyre/models/cache/
-              if [ -n "${AIU_AUTOGEN_SENLIB_CONFIG_FILE:-}" ] && [ -r "${AIU_AUTOGEN_SENLIB_CONFIG_FILE}" ]; then
-                if jq -e '(.SNT_MCI.DCR.MCI_CTRL.ENABLE_RISCV = "0x0") | del(.SNT_MCI.init) | (.METRICS.general.enable = true)' "${AIU_AUTOGEN_SENLIB_CONFIG_FILE}" > "$HOME/.senlib.json" && [ -s "$HOME/.senlib.json" ]; then
-                  export SENLIB_DEVEL_CONFIG_FILE="$HOME/.senlib.json"
-                else
-                  echo "WARNING: jq failed to process ${AIU_AUTOGEN_SENLIB_CONFIG_FILE}, skipping SENLIB config generation"
-                  rm -f "$HOME/.senlib.json"
-                fi
-              else
-                echo "WARNING: AIU_AUTOGEN_SENLIB_CONFIG_FILE is not set or not readable, skipping SENLIB config generation"
-              fi
-              if [ -f /opt/rh/gcc-toolset-14/enable ]; then
-                . /opt/rh/gcc-toolset-14/enable
-                export PATH
-              fi
-              ;;
-            x86_64)
-              export SENDNN_INFERENCE_REQUIRE_PRECOMPILED_DECODERS=0
-              ;;
-          esac
-        fi
-
-        if [ -f /etc/profile.d/ibm-aiu-setup.sh ]; then
-          source /etc/profile.d/ibm-aiu-setup.sh
-        fi
-
         if [ "$KSERVE_INFER_ROCE" = "true" ]; then
           echo "Trying to infer RoCE configs ... "
           grep -H . /sys/class/infiniband/*/ports/*/gids/* 2>/dev/null
